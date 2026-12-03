@@ -1973,7 +1973,7 @@ fn short_window_rail_buttons_scroll_clear_of_page_navigation() {
             crate::support::settle(&mut h);
         }
         // PdfKub's comfortable-density rail is 60 points wide (`size.rail.width` in `root_env`).
-        let rail_width = 60.0;
+        let rail_width = 50.0;
         let in_rail = |r: egui::Rect| if on_left { r.right() <= rail_width } else { r.left() >= width - rail_width };
         let rail = |h: &Harness<'static, PdfKubApp>, label: &str| {
             h.query_all_by_label(label).map(|n| n.rect()).find(|r| in_rail(*r)).unwrap_or_else(|| panic!("{label} in the rail"))

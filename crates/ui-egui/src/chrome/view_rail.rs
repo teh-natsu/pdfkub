@@ -1,7 +1,9 @@
 //! The view rail: the end slot's column of view controls (dock side, page display, rotation, fit, zoom, page
 //! stepping, history and the page box) for the active document.
 
+use craft::behavior::canvas::zoom;
 use craft::behavior::kurbo::Size;
+use craft::behavior::{CanvasView, ZoomLadder};
 use craft::behavior::{DockSide, IconId};
 use craft::pages::PageDisplay;
 use craft::theme::TypeRole;
@@ -9,8 +11,9 @@ use craft::ui::buttons::IconButton;
 use craft::ui::contract::{Bind, PopupKind, Props as _, Show as _, ShowContainer as _, Trigger};
 use craft::ui::display::Text;
 use craft::ui::menu::{Menu, MenuItem};
-use craft::ui::runtime::{env::Env, focus};
-use craft::ui::text::{TextField, ZoomField, ZoomScale};
+use craft::ui::runtime::env::{Env, UnitKind};
+use craft::ui::runtime::focus;
+use craft::ui::text::{NumberField, TextField};
 use egui::Ui;
 
 use crate::PdfKubApp;
@@ -82,9 +85,8 @@ fn cluster(app: &mut PdfKubApp, ui: &mut Ui) {
     // at each side so the field's border stays inside the window when the rail stands at its edge.
     let zoom_size = egui::vec2((ui.available_width() - 2.0 * inset).max(field_size.x), field_size.y);
     let (zoom_rect, _) = ui.allocate_exact_size(zoom_size, egui::Sense::hover());
-    let field = ZoomField::new("Zoom", view.canvas_view(), page_size).scale(ZoomScale::Points).show_at(ui, zoom_rect);
-    if let Some(edited) = field.view.committed() {
-        view.apply_canvas_view(edited);
+    if let Some(edited) = zoom_field(ui, zoom_rect, view.canvas_view(), page_size) {
+        view.apply_canvas_view(&edited);
     }
 
     IconButton::command(IconId::new("zoom_in"), "view.zoom.in").show(ui);
@@ -119,4 +121,26 @@ fn cluster(app: &mut PdfKubApp, ui: &mut Ui) {
     } else {
         IconButton::command(IconId::new("panel_right"), "view.rail.right").show(ui);
     }
+}
+
+/// The rail's zoom field: the zoom in percent of the page's actual size, written as a whole number so it fits the
+/// narrow rail ("172%", not "172.4%"). Typing still takes decimals and `a/b` ratios; the zoom ladder's own steps
+/// keep their exact value, only the text is rounded. Non-positive entries are refused, and a zoom past the page's
+/// range is brought inside it. Returns the view to apply.
+fn zoom_field(ui: &mut Ui, rect: egui::Rect, view: Option<CanvasView>, page: Size) -> Option<CanvasView> {
+    let env = Env::of(ui);
+    // One view unit is one document point, so 100 % is the page's actual size.
+    let percent = view.as_ref().map(|view| zoom::device(view, 1.0) * 100.0);
+    // No range on the field itself: it would raise a typed 0 to the range's floor instead of refusing it.
+    let shown = NumberField::new("Zoom", Bind::given(percent))
+        .codec(env.units().zoom_codec().at_most(0))
+        .unit_kind(UnitKind::Percent)
+        .enabled(view.is_some())
+        .show_at(ui, rect);
+    let (current, percent) = (view?, percent?);
+    let typed = (*shown.edit.events.committed()?).filter(|typed| *typed > 0.0)?;
+    // The page's zoom range widened to the current zoom, so the field never pulls the zoom back.
+    let range = ZoomLadder::percent_range(percent / 100.0, page);
+    let typed = typed.clamp(*range.start(), *range.end());
+    Some(zoom::with_device(&current, typed / 100.0, page, 1.0))
 }

@@ -3095,10 +3095,12 @@ fn the_rail_cluster_stays_inside_the_window_and_clear_of_the_page_box() {
     use egui::accesskit::Role;
     use egui_kittest::kittest::Queryable;
     let mut h = harness(&[]);
-    // A zoom with a decimal is the widest value the field commonly shows.
+    // A zoom between whole percents reads as a whole number, so the field fits the rail.
     h.set_option("zoom", "172.4").unwrap();
     h.run_steps(6);
     let window = h.ctx.content_rect();
+    let shown = h.get_by_role_and_label(Role::SpinButton, "Zoom").value().unwrap_or_default();
+    assert!(shown.contains("172") && !shown.contains(['.', ',']), "the zoom shows a whole number: {shown:?}");
     let zoom = h.get_by_role_and_label(Role::SpinButton, "Zoom").rect();
     assert!(zoom.right() < window.right(), "the zoom field's border is inside the window: {zoom:?} in {window:?}");
     let page = h.get_by_label("Current page").rect();

@@ -574,8 +574,6 @@ impl PdfKubApp {
                 ("typography.label.size", 13.0),
                 ("typography.caption.size", 11.0),
                 ("space.gap.item", 8.0),
-                // PdfKub: a rail wide enough for the zoom field's widest common value ("172.4%") inside its border.
-                ("size.rail.width", 60.0),
             ] {
                 sizes.comfortable.insert(path.into(), craft::theme::SizeValue::Number(value));
             }
