@@ -15,8 +15,13 @@ use egui::Ui;
 
 use crate::PdfKubApp;
 
-/// Shows the rail's view cluster; nothing without an active document or a current page to view.
+/// Shows the rail's view cluster; nothing without an active document or a current page to view. The cluster
+/// stands centred in the rail, under the panel buttons above it.
 pub(crate) fn show(app: &mut PdfKubApp, ui: &mut Ui) {
+    ui.vertical_centered(|ui| cluster(app, ui));
+}
+
+fn cluster(app: &mut PdfKubApp, ui: &mut Ui) {
     let Some((index, id)) = app.active_ids() else { return };
     let Some(doc) = app.session.get(id) else { return };
     let page_count = doc.info.pages.len();
@@ -28,9 +33,9 @@ pub(crate) fn show(app: &mut PdfKubApp, ui: &mut Ui) {
     let Some(page) = doc.info.pages.get(current) else { return };
     let page_size = Size::new(f64::from(page.width.max(1.0)), f64::from(page.height.max(1.0)));
 
-    let field_size = {
+    let (field_size, inset) = {
         let env = Env::of(ui);
-        egui::vec2(env.tokens.size.rail.button, env.tokens.size.control.md)
+        (egui::vec2(env.tokens.size.rail.button, env.tokens.size.control.md), env.tokens.size.control.md / 15.0)
     };
     // Taken once, in the pass that shows the field, also while the field is not focused.
     let reselect = std::mem::take(&mut view.page_input_reselect);
@@ -64,6 +69,8 @@ pub(crate) fn show(app: &mut PdfKubApp, ui: &mut Ui) {
     // Out of range (an empty document) reads "Page 0 of 0", never past the end.
     let shown = if current < page_count { current + 1 } else { page_count };
     let of = crate::i18n::fmt(crate::i18n::t("Page {p} of {n}"), &[("p", &shown.to_string()), ("n", &page_count.to_string())]);
+    // A gap keeps the count clear of the box's border.
+    ui.add_space(2.0 * inset);
     Text::new(super::page_position(current, page_count, label)).role(TypeRole::Caption).tooltip(of).show(ui);
 
     IconButton::command(IconId::new("chevron_left"), "view.previous_view").show(ui);
@@ -71,8 +78,9 @@ pub(crate) fn show(app: &mut PdfKubApp, ui: &mut Ui) {
     IconButton::command(IconId::new("chevron_up"), "view.previous_page").show(ui);
     IconButton::command(IconId::new("chevron_down"), "view.next_page").show(ui);
 
-    // The percent suffix and three digits need the rail's full width, not an icon button's width.
-    let zoom_size = egui::vec2(ui.available_width(), field_size.y);
+    // The percent suffix and three digits need the rail's full width, not an icon button's width, less an inset
+    // at each side so the field's border stays inside the window when the rail stands at its edge.
+    let zoom_size = egui::vec2((ui.available_width() - 2.0 * inset).max(field_size.x), field_size.y);
     let (zoom_rect, _) = ui.allocate_exact_size(zoom_size, egui::Sense::hover());
     let field = ZoomField::new("Zoom", view.canvas_view(), page_size).scale(ZoomScale::Points).show_at(ui, zoom_rect);
     if let Some(edited) = field.view.committed() {

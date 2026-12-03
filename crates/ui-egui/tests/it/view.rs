@@ -3089,3 +3089,23 @@ fn a_page_whose_content_was_cut_is_named_in_a_notice() {
     let state = crate::control::ok(&mut h, &client, "ui.state", serde_json::json!({}));
     assert_eq!(state["active"]["cut_pages"], serde_json::json!([1]), "{state}");
 }
+
+#[test]
+fn the_rail_cluster_stays_inside_the_window_and_clear_of_the_page_box() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::Queryable;
+    let mut h = harness(&[]);
+    // A zoom with a decimal is the widest value the field commonly shows.
+    h.set_option("zoom", "172.4").unwrap();
+    h.run_steps(6);
+    let window = h.ctx.content_rect();
+    let zoom = h.get_by_role_and_label(Role::SpinButton, "Zoom").rect();
+    assert!(zoom.right() < window.right(), "the zoom field's border is inside the window: {zoom:?} in {window:?}");
+    let page = h.get_by_label("Current page").rect();
+    let count = h.get_by_label("3").rect();
+    assert!(count.top() > page.bottom(), "the page count stands below the page box, not on its border: {count:?} under {page:?}");
+    let zoom_in = h.get_by_label("Zoom in").rect();
+    for (name, rect) in [("page box", page), ("page count", count), ("zoom field", zoom)] {
+        assert!((rect.center().x - zoom_in.center().x).abs() < 1.0, "the {name} is centred with the rail's buttons: {rect:?}, {zoom_in:?}");
+    }
+}

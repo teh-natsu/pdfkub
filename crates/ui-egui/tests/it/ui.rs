@@ -1972,8 +1972,8 @@ fn short_window_rail_buttons_scroll_clear_of_page_navigation() {
             h.get_by_label("Dock navigation rail on Left").click();
             crate::support::settle(&mut h);
         }
-        // The comfortable-density rail is 50 points wide.
-        let rail_width = 50.0;
+        // PdfKub's comfortable-density rail is 60 points wide (`size.rail.width` in `root_env`).
+        let rail_width = 60.0;
         let in_rail = |r: egui::Rect| if on_left { r.right() <= rail_width } else { r.left() >= width - rail_width };
         let rail = |h: &Harness<'static, PdfKubApp>, label: &str| {
             h.query_all_by_label(label).map(|n| n.rect()).find(|r| in_rail(*r)).unwrap_or_else(|| panic!("{label} in the rail"))
@@ -2236,4 +2236,32 @@ fn unused_document_tab_space_moves_and_maximizes_the_integrated_window() {
     support::input::one_frame(&mut h, [button(true)]);
     support::input::one_frame(&mut h, [egui::Event::PointerMoved(empty + egui::vec2(20.0, 0.0))]);
     assert!(h.output().viewport_output[&egui::ViewportId::ROOT].commands.contains(&egui::ViewportCommand::StartDrag));
+}
+
+#[test]
+fn title_bar_buttons_show_the_pointing_hand_over_the_move_band() {
+    use craft::ui::testing::windows::set_os;
+    use craft::window::policy::{self, Backend, Desktop, Os, Runtime, TitleBarPref, WindowKind};
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).with_step_dt(1.0 / 60.0).build_eframe(|cc| {
+        let desktop = Desktop { kind: Default::default(), ssd: None, gtk_theme: None, icon_theme: None };
+        let frame = policy::decide(Os::Windows, Runtime::Native, Backend::X11, &desktop, WindowKind::Main, TitleBarPref::Integrated, None);
+        let spec = craft::ui::InstallSpec::new(Default::default(), std::sync::Arc::new(craft::window::system::NoWindows)).frame(frame);
+        craft::ui::shell::embed::install(&cc.egui_ctx, spec, &pdfcraft_ui_egui::fonts::ui_fonts(pdfcraft_ui_egui::i18n::Lang::EN)).unwrap();
+        set_os(&cc.egui_ctx, Os::Windows);
+        crate::control::new_app()
+    });
+    h.run_steps(6);
+    // Home, a trailing button and the caption buttons: each tells itself from the band that moves the window.
+    for label in ["Home", "Keyboard shortcuts", "Minimize", "Close"] {
+        let at = h.get_by_label(label).rect().center();
+        h.hover_at(at);
+        h.run_steps(2);
+        assert_eq!(h.output().platform_output.cursor_icon, egui::CursorIcon::PointingHand, "{label}");
+    }
+    // The unused strip after Open moves the window, so it keeps a pointer that is not a button's.
+    let strip = h.get_by_label("Documents").rect();
+    let open = h.get_by_label("Open…").rect();
+    h.hover_at(egui::pos2((open.right() + strip.right()) / 2.0, strip.center().y));
+    h.run_steps(2);
+    assert_ne!(h.output().platform_output.cursor_icon, egui::CursorIcon::PointingHand);
 }

@@ -117,8 +117,25 @@ fn title_bar(app: &mut PdfKubApp, ui: &mut egui::Ui) {
             doc_tabs::strip(app, ui, Place::Main);
         })
         .output;
+    point_at_title_controls(&ctx, out.response.rect);
     if out.close_requested {
         app.request_quit(&ctx);
+    }
+}
+
+/// The bar's move band lies under all of it and shows the open hand, which its buttons leave in place: a button
+/// under the pointer asks for the pointing hand instead, so the pointer tells a control from the strip that moves
+/// the window. Only click-only widgets count: the document tabs also drag, and the unused strip moves the window.
+fn point_at_title_controls(ctx: &egui::Context, bar: egui::Rect) {
+    use craft::behavior::cursor::{Cursor, CursorIcon, CursorPriority};
+    let Some(pos) = ctx.pointer_hover_pos().filter(|pos| bar.contains(*pos)) else { return };
+    let hovered: Vec<egui::Id> = ctx.viewport(|vp| vp.interact_widgets.hovered.iter().copied().collect());
+    let over_control = hovered
+        .into_iter()
+        .filter_map(|id| ctx.read_response(id))
+        .any(|r| r.enabled() && r.sense.senses_click() && !r.sense.senses_drag() && r.interact_rect.contains(pos));
+    if over_control {
+        craft::ui::runtime::cursor::request(ctx, Cursor::System(CursorIcon::PointingHand), CursorPriority::Part);
     }
 }
 
