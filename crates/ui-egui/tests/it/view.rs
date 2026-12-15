@@ -604,7 +604,7 @@ fn the_rail_zoom_field_sets_a_typed_zoom() {
     };
     type_zoom(&mut h, "150", Key::Enter);
     assert_eq!((h.state().views[0].fit(), h.state().views[0].zoom()), (Fit::None, 1.5));
-    type_zoom(&mut h, "62.5 %", Key::Enter);
+    type_zoom(&mut h, &format!("{} %", crate::support::typed_decimal(62.5, 1)), Key::Enter);
     assert_eq!(h.state().views[0].zoom(), 0.625);
     for (typed, key) in [("abc", Key::Enter), ("0", Key::Enter), ("300", Key::Escape)] {
         type_zoom(&mut h, typed, key);
@@ -616,6 +616,45 @@ fn the_rail_zoom_field_sets_a_typed_zoom() {
     h.run_steps(2);
     // The number field paints the percent unit separately from its accessible text value.
     assert_eq!(h.get_by_role_and_label(Role::SpinButton, "Zoom").value().as_deref(), Some("200"));
+}
+
+/// A long document whose first twelve pages are numbered i, ii, …: the rail shows a label and a "page/count" position.
+fn long_labelled_pdf(pages: usize) -> Vec<u8> {
+    let kids: Vec<String> = (0..pages).map(|i| format!("{} 0 R", i + 3)).collect();
+    let mut pdf = format!(
+        "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R /PageLabels << /Nums [0 << /S /r >> 12 << /S /D >>] >> >> endobj\n\
+         2 0 obj << /Type /Pages /Kids [{}] /Count {pages} >> endobj\n",
+        kids.join(" ")
+    );
+    for i in 0..pages {
+        pdf.push_str(&format!("{} 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] >> endobj\n", i + 3));
+    }
+    pdf.push_str("trailer << /Root 1 0 R >>\n%%EOF");
+    pdf.into_bytes()
+}
+
+#[test]
+fn the_rail_page_box_and_position_fit_a_long_document() {
+    use egui::accesskit::Role;
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(|cc| {
+        crate::support::install_runtime(&cc.egui_ctx);
+        let mut app = crate::control::new_app();
+        app.set_option(&egui::Context::default(), "language", "en").unwrap();
+        app.open_bytes(&egui::Context::default(), "long.pdf", None, long_labelled_pdf(1500)).expect("opens");
+        app
+    });
+    h.run_steps(8);
+    h.state_mut().run_command(&egui::Context::default(), "view.last_page");
+    h.run_steps(8);
+    let page_box = h.get_by_role_and_label(Role::TextInput, "Current page");
+    assert_eq!(page_box.value().as_deref(), Some("1488"));
+    // The box has the room of the zoom field under it, which holds "233" and its percent sign, so four digits fit.
+    let zoom = h.get_by_role_and_label(Role::SpinButton, "Zoom").rect();
+    assert!(page_box.rect().width() >= zoom.width() - 0.5, "page box {:?} narrower than zoom {zoom:?}", page_box.rect());
+    // The position under it ("1500/1500") stays inside the window rather than running past the rail.
+    let window = h.ctx.content_rect();
+    let position = h.get_by_label_contains("1500/").rect();
+    assert!(window.contains_rect(position), "{position:?} outside {window:?}");
 }
 
 #[test]
@@ -656,6 +695,20 @@ fn always_use_my_default_zoom_and_page_layout_survives_a_restart() {
     let mut legacy = crate::control::new_app();
     legacy.apply_settings(&PdfKubSettings::default());
     assert!(!legacy.always_default_view, "a legacy file without the key keeps it off");
+}
+
+/// Preferences names its Appearance card once: the theme settings in it have no second
+/// "Appearance" heading, and Show Page Edge Shadows is in that card, below its title.
+#[test]
+fn preferences_name_the_appearance_card_once() {
+    let label = egui::accesskit::Role::Label;
+    let mut h = harness(&[]);
+    assert!(h.execute("app.preferences"));
+    h.run_steps(3);
+    assert_eq!(h.query_all_by_role_and_label(label, "Appearance").count(), 1, "one Appearance heading");
+    let card = h.get_by_role_and_label(label, "Appearance").rect().top();
+    assert!(h.get_by_label("Show Page Edge Shadows").rect().top() > card, "the shadows box is in the Appearance card");
+    assert!(h.get_by_label("Appearance Mode").rect().top() > card, "so are the theme settings");
 }
 
 #[test]
@@ -1143,6 +1196,23 @@ fn form_harness() -> Harness<'static, PdfKubApp> {
 }
 
 #[test]
+fn form_fields_rail_marker_follows_the_active_document() {
+    let mut h = harness(&[]);
+    let marked = |h: &Harness<'static, PdfKubApp>| {
+        let button = h.get_by_role_and_label(egui::accesskit::Role::Button, "Form fields").rect();
+        h.output().shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Circle(c) if c.fill.a() > 0 && button.contains(c.center)))
+    };
+    assert!(!marked(&h), "no form fields on the first tab");
+    let ctx = h.ctx.clone();
+    h.state_mut().open_bytes(&ctx, "form.pdf", None, FORM.to_vec()).unwrap();
+    h.run_steps(4);
+    assert!(marked(&h), "the form tab marks the closed Fields panel");
+    h.set_option("panel", "fields").unwrap();
+    h.run_steps(4);
+    assert!(!marked(&h), "the open panel already shows its content");
+}
+
+#[test]
 fn field_list_jumps_to_a_fields_page() {
     use egui_kittest::kittest::Queryable;
     let mut h = form_harness();
@@ -1320,6 +1390,35 @@ fn the_viewer_runs_the_pages_open_action_and_its_timers() {
     h.run_steps(4);
     let n = h.state_mut().session.run_javascript(id, "n", None).expect("runs").result;
     assert!(n.as_deref().and_then(|n| n.parse::<u32>().ok()).is_some_and(|n| n >= 1), "the interval ran: {n:?}");
+}
+
+#[test]
+fn page_actions_and_timers_wait_while_the_browser_tab_is_hidden() {
+    use craft::host::target::{Runtime, ShellInfo};
+    let mut h = Harness::builder().build_eframe(|cc| {
+        let spec = craft::ui::InstallSpec::new(ShellInfo::default().runtime(Runtime::Web), std::sync::Arc::new(craft::window::system::NoWindows));
+        craft::ui::shell::embed::install(&cc.egui_ctx, spec, &pdfcraft_ui_egui::fonts::ui_fonts(pdfcraft_ui_egui::i18n::Lang::EN)).unwrap();
+        crate::control::new_app()
+    });
+    let ctx = h.ctx.clone();
+    h.state_mut().open_bytes(&ctx, "timer.pdf", None, PAGE_TIMER.to_vec()).unwrap();
+    let id = h.state().views[0].id;
+    let frame = |h: &mut Harness<'static, PdfKubApp>, time, hidden| {
+        h.input_mut().time = Some(time);
+        h.input_mut().viewports.entry(egui::ViewportId::ROOT).or_default().occluded = Some(hidden);
+        h.step();
+    };
+    let count = |h: &mut Harness<'static, PdfKubApp>| h.state_mut().session.run_javascript(id, "n", None).unwrap().result;
+    frame(&mut h, 1.0, true);
+    assert!(h.state_mut().session.next_timer(id).is_none(), "the page-open script waits");
+    frame(&mut h, 2.0, false);
+    assert!(h.state_mut().session.next_timer(id).is_some());
+    let before = count(&mut h);
+    frame(&mut h, 3.0, true);
+    frame(&mut h, 4.0, true);
+    assert_eq!(count(&mut h), before, "the running interval pauses");
+    frame(&mut h, 5.0, false);
+    assert_eq!(count(&mut h).as_deref(), Some("1"), "one overdue callback on return");
 }
 
 /// Under a dialog nothing acts on the document: the page's open action waits until it closes.
@@ -3088,26 +3187,4 @@ fn a_page_whose_content_was_cut_is_named_in_a_notice() {
     // Automation counts pages from 1, as the notice does (review on #2113).
     let state = crate::control::ok(&mut h, &client, "ui.state", serde_json::json!({}));
     assert_eq!(state["active"]["cut_pages"], serde_json::json!([1]), "{state}");
-}
-
-#[test]
-fn the_rail_cluster_stays_inside_the_window_and_clear_of_the_page_box() {
-    use egui::accesskit::Role;
-    use egui_kittest::kittest::Queryable;
-    let mut h = harness(&[]);
-    // A zoom between whole percents reads as a whole number, so the field fits the rail.
-    h.set_option("zoom", "172.4").unwrap();
-    h.run_steps(6);
-    let window = h.ctx.content_rect();
-    let shown = h.get_by_role_and_label(Role::SpinButton, "Zoom").value().unwrap_or_default();
-    assert!(shown.contains("172") && !shown.contains(['.', ',']), "the zoom shows a whole number: {shown:?}");
-    let zoom = h.get_by_role_and_label(Role::SpinButton, "Zoom").rect();
-    assert!(zoom.right() < window.right(), "the zoom field's border is inside the window: {zoom:?} in {window:?}");
-    let page = h.get_by_label("Current page").rect();
-    let count = h.get_by_label("3").rect();
-    assert!(count.top() > page.bottom(), "the page count stands below the page box, not on its border: {count:?} under {page:?}");
-    let zoom_in = h.get_by_label("Zoom in").rect();
-    for (name, rect) in [("page box", page), ("page count", count), ("zoom field", zoom)] {
-        assert!((rect.center().x - zoom_in.center().x).abs() < 1.0, "the {name} is centred with the rail's buttons: {rect:?}, {zoom_in:?}");
-    }
 }

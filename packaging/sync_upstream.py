@@ -50,6 +50,9 @@ PROTECTED = [
     "pdfcraft.tsv",
     # The name craft-cms writes into its built-in sRGB profile, which a test compares byte for byte.
     "sRGB (PdfCraft)",
+    # A test's sample field value, whose length the expected cuts are counted from.
+    "PdfCraft renders",
+    '"PdfCraft…"',
     "pdfcraft*",
     "`pdfcraft-`",
     '"pdfcraft-"',

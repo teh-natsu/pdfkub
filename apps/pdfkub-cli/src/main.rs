@@ -18,6 +18,9 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
 #[cfg(feature = "mcp")]
+mod agents;
+mod all_or_none;
+#[cfg(feature = "mcp")]
 mod automation_args;
 mod batch;
 
@@ -36,7 +39,13 @@ macro_rules! mcp_usage {
     () => {
         "\
 pdfkub-cli mcp    [--root DIR] [--compact] [--automation-read-root DIR] [--automation-write-root DIR]
+                    [--headless] [--when-closed launch|headless|error]
                                                            MCP server on stdin/stdout (opt-in)
+                                                           while agents may use PdfKub (Preferences › AI Integrations ›
+                                                           Let AI agents use this window), the ui_* tools drive
+                                                           the open window, found without a port or token; --headless never
+                                                           looks for it; --when-closed overrides what a closed app does
+                                                           (Preferences › AI Integrations)
                                                            --compact lists a core set of tools plus tool_search and tool_call
                                                            --automation-read-root / --automation-write-root confine the files the
                                                            agent's tools read (open, combine, import, fonts, certificates…) and
@@ -84,7 +93,7 @@ pdfkub-cli check  <files or dirs…> [--timeout 20] [--dpi 36] [--json out.json]
 pdfkub-cli audit  <file.pdf> [--password PW]            find faux redactions (fails when found)
 pdfkub-cli batch <files or dirs...> --steps convert,ocr,optimize --out-dir DIR
                       [--recursive] [--root DIR] [--stop-on-error]
-                      [--ppi 150] [--quality 60] [--dpi 300] [--language en] [--ocr-all-pages]
+                      [--ppi 150] [--quality 60] [--dpi 300] [--language en] [--ocr-all-pages] [--log FILE] [--dry-run]
 pdfkub-cli tools                                       automation tools and their JSON Schemas
 pdfkub-cli run    <tool> [key=value …] [--root DIR] [--out image.png]
 pdfkub-cli run    --script steps.json [--root DIR] [--report]
