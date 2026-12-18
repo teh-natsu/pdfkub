@@ -87,3 +87,43 @@ impl PdfKubApp {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use craft::host::queue::{JobQueue, Priority, QueueOptions};
+    use craft::host::{ManualJobs, Wake};
+    use craft::platform::clipboard::{Clipboard, EventClipboard};
+
+    use super::PdfKubApp;
+
+    #[test]
+    fn about_copy_keeps_the_report_when_an_older_document_copy_finishes() {
+        for finished in [false, true] {
+            let recorded = Arc::new(Mutex::new(Vec::new()));
+            let writes = recorded.clone();
+            let mut app = PdfKubApp::for_unit_tests();
+            app.clipboard = Clipboard::new(EventClipboard::new(
+                || 0,
+                move |flavors| {
+                    writes.lock().unwrap().push(flavors[0].data.clone());
+                    Ok(0)
+                },
+            ));
+            app.create_blank();
+            app.text_copies = JobQueue::new(Arc::new(ManualJobs::new()), Wake::none(), QueueOptions::default());
+            let id = app.views[0].id;
+            app.text_copies.submit(id, Priority::BACKGROUND, |_| crate::state::CopyStep::Done("Older document text".into()));
+            if finished {
+                assert!(app.text_copies.finish(std::time::Duration::from_secs(1)));
+            }
+            app.copy_about_text();
+            assert!(app.text_copies.finish(std::time::Duration::from_secs(1)));
+            app.drain_text_copies(&egui::Context::default());
+            let writes = recorded.lock().unwrap();
+            assert_eq!(writes.len(), 1);
+            assert!(std::str::from_utf8(&writes[0]).unwrap().starts_with("PdfKub "));
+        }
+    }
+}

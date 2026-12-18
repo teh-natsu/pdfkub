@@ -5,6 +5,7 @@
 //! clamps and refusals a value needs live in `PdfKubApp::apply_settings`, so a hostile
 //! `config.toml` and a hostile legacy file reach the same code.
 
+use craft::settings::migrate::LegacyInput;
 use craft::settings::{LegacyFile, SectionError, Settings};
 use craft::theme::{ModeChoice, MotionChoice};
 use craft::ui::contract::ColumnLayout;
@@ -176,7 +177,7 @@ impl Signature {
         if self.pad_coordinates != Some(true)
             && !is_nightly()
             && [&slots.signature, &slots.initials].into_iter().any(|s| matches!(s, Some(craft::review::SavedSignature::Drawn(_))))
-            && let Some((previous, _, _)) = craft::settings::migrate::import_legacy(&craft::settings::DiskFiles, &legacy_files())
+            && let Some((previous, _, _)) = craft::settings::migrate::import_legacy(&craft::settings::DiskFiles, &legacy_files(), &mut Vec::new())
             && let Some(source) = previous.signature.signatures
         {
             let mut repaired = slots;
@@ -414,7 +415,7 @@ pub fn legacy_files_in(folders: &[PathBuf]) -> Vec<LegacyFile<PdfKubSettings>> {
         .iter()
         .flat_map(|folder| {
             let path = folder.join("app.ron");
-            [LegacyFile { path: path.clone(), parse: parse_app_ron_pdfkub }, LegacyFile { path, parse: parse_app_ron_printcraft }]
+            [LegacyFile { paths: vec![path.clone()], parse: parse_app_ron_pdfkub }, LegacyFile { paths: vec![path], parse: parse_app_ron_printcraft }]
         })
         .collect()
 }
@@ -422,13 +423,22 @@ pub fn legacy_files_in(folders: &[PathBuf]) -> Vec<LegacyFile<PdfKubSettings>> {
 type Parsed = Result<(PdfKubSettings, Vec<SectionError>), String>;
 
 /// An `app.ron` written by PdfKub: the JSON string under `pdfkub`.
-fn parse_app_ron_pdfkub(bytes: &[u8]) -> Parsed {
-    parse_app_ron(bytes, "pdfkub")
+fn parse_app_ron_pdfkub(inputs: &[LegacyInput<'_>]) -> Parsed {
+    parse_app_ron(the_file(inputs)?, "pdfkub")
 }
 
 /// An `app.ron` written by PrintCraft, PdfKub's former name: the JSON string under `printcraft`.
-fn parse_app_ron_printcraft(bytes: &[u8]) -> Parsed {
-    parse_app_ron(bytes, "printcraft")
+fn parse_app_ron_printcraft(inputs: &[LegacyInput<'_>]) -> Parsed {
+    parse_app_ron(the_file(inputs)?, "printcraft")
+}
+
+/// The bytes of the one `app.ron` a legacy entry names; a file that could not be read is unusable.
+fn the_file<'a>(inputs: &[LegacyInput<'a>]) -> Result<&'a [u8], String> {
+    match inputs.first() {
+        Some(Ok(Some(bytes))) => Ok(bytes),
+        Some(Err(error)) => Err(error.to_string()),
+        Some(Ok(None)) | None => Err("no app.ron".to_owned()),
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
