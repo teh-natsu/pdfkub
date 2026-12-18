@@ -12,6 +12,11 @@
 //! frame. winit puts the styles back whenever it changes the window flags (maximize, restore,
 //! ...), so the guard runs every frame; once they are gone it only reads the style.
 //!
+//! Without `WS_CAPTION` Windows maximizes a window over the whole monitor, taskbar included, as
+//! it does a fullscreen one; winit still draws only the work area. So while the window is
+//! maximized the guard also keeps it to the work area plus the sizing border Windows hangs
+//! outside it, as a captioned window gets.
+//!
 //! The Windows calls go through safe `winsafe` wrappers; the workspace forbids `unsafe`, and
 //! winsafe cannot wrap a raw handle without it, so the window is found among the UI thread's
 //! windows by its handle, as `window_placement` does.
@@ -19,7 +24,7 @@
 use std::sync::Weak;
 
 use winit::raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
-use winsafe::{HWND, HwndPlace, POINT, SIZE, co};
+use winsafe::{HWND, HwndPlace, POINT, RECT, SIZE, co};
 
 /// A guard that keeps `window` borderless; call it once per frame on the UI thread. `None` when
 /// the window's handle is not a Win32 one.
@@ -35,6 +40,7 @@ pub(super) fn guard(window: &std::sync::Arc<winit::window::Window>) -> Option<Bo
         let _ = winsafe::EnumThreadWindows(winsafe::GetCurrentThreadId(), |hwnd| {
             if hwnd.ptr() as isize == target {
                 strip(&hwnd);
+                keep_off_the_taskbar(&hwnd);
             }
             true
         });
@@ -60,6 +66,40 @@ fn strip(hwnd: &HWND) {
     );
 }
 
+/// While `hwnd` is maximized, keeps it to its monitor's work area, so the taskbar stays visible
+/// and usable. A no-op when it already fits, so it is cheap to call every frame.
+fn keep_off_the_taskbar(hwnd: &HWND) {
+    if !hwnd.IsZoomed() {
+        return;
+    }
+    let Ok(monitor) = hwnd.MonitorFromWindow(co::MONITOR::DEFAULTTONEAREST).GetMonitorInfo() else { return };
+    let dpi = hwnd.GetDpiForWindow();
+    if dpi == 0 {
+        return;
+    }
+    // The border of the normal (not maximized) window: a maximized one hangs it outside the work area.
+    let Ok(frame) = winsafe::AdjustWindowRectExForDpi(RECT::default(), hwnd.style() & !co::WS::MAXIMIZE, false, hwnd.style_ex(), dpi) else {
+        return;
+    };
+    let target = maximized_rect(monitor.rcWork, frame);
+    let Ok(now) = hwnd.GetWindowRect() else { return };
+    if (now.left, now.top, now.right, now.bottom) == (target.left, target.top, target.right, target.bottom) {
+        return;
+    }
+    let _ = hwnd.SetWindowPos(
+        HwndPlace::None,
+        POINT { x: target.left, y: target.top },
+        SIZE { cx: target.right - target.left, cy: target.bottom - target.top },
+        co::SWP::NOZORDER | co::SWP::NOACTIVATE | co::SWP::NOOWNERZORDER,
+    );
+}
+
+/// The maximized window's rectangle: the work area grown by the sizing border `frame` (the rectangle
+/// `AdjustWindowRectEx` gives for an empty client, so its left and top are negative).
+fn maximized_rect(work: RECT, frame: RECT) -> RECT {
+    RECT { left: work.left + frame.left, top: work.top + frame.top, right: work.right + frame.right, bottom: work.bottom + frame.bottom }
+}
+
 /// `style` without the OS title bar and frame (`WS_CAPTION`, which already includes `WS_BORDER`).
 /// The sizing border (`WS_THICKFRAME`) stays, so edge resizing and Aero snap keep working.
 fn borderless(style: co::WS) -> co::WS {
@@ -68,8 +108,19 @@ fn borderless(style: co::WS) -> co::WS {
 
 #[cfg(test)]
 mod tests {
-    use super::borderless;
-    use winsafe::co;
+    use super::{borderless, maximized_rect};
+    use winsafe::{RECT, co};
+
+    #[test]
+    fn a_maximized_window_stops_at_the_taskbar() {
+        // 1536×864 at 125%, a 48-pixel taskbar at the bottom, a 6-pixel sizing border.
+        let work = RECT { left: 0, top: 0, right: 1536, bottom: 816 };
+        let frame = RECT { left: -6, top: -6, right: 6, bottom: 6 };
+        let r = maximized_rect(work, frame);
+        assert_eq!((r.left, r.top, r.right, r.bottom), (-6, -6, 1542, 822));
+        // Not down to the monitor's bottom (864), where the taskbar is.
+        assert!(r.bottom < 864);
+    }
 
     #[test]
     fn the_borderless_style_drops_the_caption_and_border_only() {
