@@ -44,7 +44,7 @@ published (`gh workflow run release.yml --ref <branch>`).
 
 | Platform | Artifacts | Built on |
 |---|---|---|
-| macOS 11+ (universal: Apple silicon + Intel) | `pdfkub-<v>-macos-universal.dmg`, `pdfkub-cli-<v>-macos-universal.zip` | `macos-15` (each architecture on its own runner, then packaged) |
+| macOS 11+ (Apple silicon, Intel, and universal) | `pdfkub-<v>-macos-<arch>.dmg`, `pdfkub-cli-<v>-macos-<arch>.zip` | `macos-15` (each architecture on its own runner, then packaged) |
 | Windows 10+ x64 | `pdfkub-<v>-windows-x64.msi`, `pdfkub-<v>-windows-x64-portable.zip` | `windows-latest` |
 | Windows 10+ x86 (32-bit) | `pdfkub-<v>-windows-x86.msi`, `pdfkub-<v>-windows-x86-portable.zip` | `windows-latest` |
 | Windows 11 on ARM64 | `pdfkub-<v>-windows-arm64.msi`, `pdfkub-<v>-windows-arm64-portable.zip` | `windows-latest` (cross-compiled) |
@@ -55,6 +55,8 @@ published (`gh workflow run release.yml --ref <branch>`).
 | Flatpak aarch64 | `pdfkub-<v>-linux-aarch64.flatpak` | `ubuntu-24.04-arm` (repackages the Linux tarball) |
 | FreeBSD 15.1+ x86_64 | `pdfkub-<v>-freebsd-x86_64.tar.gz` | FreeBSD VM on `ubuntu-latest` |
 | Web | `pdfkub-web-<v>.zip` (a static site; see [`packaging/web/README.md`](../packaging/web/README.md)) | `ubuntu-latest` |
+
+For macOS, `<arch>` is `aarch64` for Apple silicon, `x86_64` for Intel, or `universal` during the transition.
 
 The ARM64 Windows build is cross-compiled on the x64 runner, so signing and WiX work as for the
 other Windows builds; `.github/workflows/windows-arm64.yml` installs and runs it on ARM64 hardware.

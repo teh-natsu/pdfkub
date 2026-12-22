@@ -919,7 +919,7 @@ fn notify_software_renderer(app: &mut PdfKubApp, device_type: eframe::wgpu::Devi
 fn notify_failed_update(app: &mut PdfKubApp, paths: &craft_update::Paths) {
     if let Some(shown) = failed_update_reason(paths) {
         log::warn!("the last update didn't install: {shown}");
-        // Notices are posted beside each other, so an earlier start-up notice stays.
+        // Queue the update failure without replacing any earlier startup notices.
         app.notify_fmt("The last update didn't install: {error}", &[("error", &shown)]);
     }
 }

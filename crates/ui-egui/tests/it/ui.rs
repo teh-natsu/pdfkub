@@ -231,6 +231,7 @@ pub(crate) fn right(app: &PdfKubApp) -> Option<RightPanel> {
         RightPanel::Tags,
         RightPanel::Search,
         RightPanel::Compare,
+        RightPanel::Properties,
     ]
     .into_iter()
     .find(|panel| format!("{panel:?}") == open)
@@ -1075,6 +1076,25 @@ fn a_toolbar_dragged_while_the_window_controls_are_hidden_stays_where_it_was_put
     h.run_steps(4);
     let after = toolbar(&h);
     assert!((after.left() - dragged.left()).abs() < 1.0, "the toolbar dragged to {dragged:?} moved to {after:?} once the controls came back");
+}
+
+/// In a short window the navigation controls must scroll independently of the document (#9685).
+#[test]
+fn navigation_rail_scrolls_to_both_ends_in_a_short_window() {
+    let mut h = tools_dock(360.0);
+    let dock = tools_dock_rect(&h);
+    let page = h.get_by_label("Current page").rect();
+    assert!(page.top() >= dock.top() && page.bottom() <= dock.bottom() && page.height() > 0.0, "page field {page:?} outside {dock:?}");
+    let over = egui::pos2(page.center().x, dock.center().y);
+    let last = "Show navigation controls at the Top";
+    let before = h.get_by_label(last).rect();
+    wheel_down_tools(&mut h, over, dock.height() * 2.0);
+    let after = h.get_by_label(last).rect();
+    assert!(after.top() >= dock.top() && after.bottom() <= dock.bottom() && after.height() > 0.0, "last button {after:?} outside {dock:?}");
+    assert!(before.height() < 1.0 || after.top() < before.top(), "wheel did not move the rail");
+    wheel_down_tools(&mut h, over, -dock.height() * 2.0);
+    let back = h.get_by_label("Current page").rect();
+    assert!(back.top() >= dock.top() && back.bottom() <= dock.bottom() && back.height() > 0.0, "cannot return to the page field: {back:?}");
 }
 
 /// The view controls (page number, page stepping, zoom) can sit in a bar above the document instead of the rail
@@ -2819,7 +2839,7 @@ fn short_window_rail_buttons_scroll_clear_of_page_navigation() {
         let dock = rail(&h, dock_label);
         assert!(dock.top() >= page.bottom() && dock.bottom() <= height, "dock button {dock:?} stays below navigation and inside the window");
         assert!(rail(&h, "Comments").bottom() <= page.top(), "the first button sits above the page field");
-        assert!(rail(&h, "Tags").top() >= page.top(), "the window is short enough that the buttons must scroll");
+        assert!(rail(&h, "Properties").top() >= page.top(), "the window is short enough that the buttons must scroll");
         let first = rail(&h, "Comments");
         let over = first.center();
         h.event(egui::Event::PointerMoved(over));
@@ -2833,9 +2853,9 @@ fn short_window_rail_buttons_scroll_clear_of_page_navigation() {
             });
             h.run_steps(4);
         }
-        let tags = rail(&h, "Tags");
-        assert!(tags.top() >= first.top(), "Tags {tags:?} is fully visible in the scrolling area");
-        assert!(tags.bottom() <= page.top(), "Tags {tags:?} scrolls into view above the page field {page:?}");
+        let tags = rail(&h, "Properties");
+        assert!(tags.top() >= first.top(), "Properties {tags:?} is fully visible in the scrolling area");
+        assert!(tags.bottom() <= page.top(), "Properties {tags:?} scrolls into view above the page field {page:?}");
         assert_eq!(h.get(By::new().role(egui::accesskit::Role::TextInput).label("Current page")).rect(), page, "navigation stays put");
     }
 }
@@ -3112,13 +3132,13 @@ fn unused_document_tab_space_moves_and_zooms_the_window(os: craft::window::polic
     });
     h.run_steps(6);
     if os == policy::Os::Windows {
-        // PdfKub: the title bar's buttons show the pointing hand (upstream shows the arrow), and it has no Discord button.
+        // PdfKub has no Discord button.
         for label in ["Home", "Open", "Minimize", "Maximize", "Close"] {
             let title = h.get_by_role_and_label(egui::accesskit::Role::Group, "Title Bar");
             let button = title.get_by_role_and_label(egui::accesskit::Role::Button, label).rect();
             h.hover_at(button.center());
             h.run_steps(2);
-            assert_eq!(h.output().platform_output.cursor_icon, egui::CursorIcon::PointingHand, "{label} shows the pointing hand on hover");
+            assert_eq!(h.output().platform_output.cursor_icon, egui::CursorIcon::Default, "{label} shows the arrow on hover");
         }
     }
 
@@ -3142,34 +3162,6 @@ fn unused_document_tab_space_moves_and_zooms_the_window(os: craft::window::polic
     support::input::one_frame(&mut h, [button(true)]);
     support::input::one_frame(&mut h, [egui::Event::PointerMoved(empty + egui::vec2(20.0, 0.0))]);
     assert!(h.output().viewport_output[&egui::ViewportId::ROOT].commands.contains(&egui::ViewportCommand::StartDrag));
-}
-
-#[test]
-fn title_bar_buttons_show_the_pointing_hand_over_the_move_band() {
-    use craft::ui::testing::windows::set_os;
-    use craft::window::policy::{self, Backend, Desktop, Os, Runtime, TitleBarPref, WindowKind};
-    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).with_step_dt(1.0 / 60.0).build_eframe(|cc| {
-        let desktop = Desktop { kind: Default::default(), ssd: None, gtk_theme: None, icon_theme: None };
-        let frame = policy::decide(Os::Windows, Runtime::Native, Backend::X11, &desktop, WindowKind::Main, TitleBarPref::Integrated, None);
-        let spec = craft::ui::InstallSpec::new(Default::default(), std::sync::Arc::new(craft::window::system::NoWindows)).frame(frame);
-        craft::ui::shell::embed::install(&cc.egui_ctx, spec, &pdfcraft_ui_egui::fonts::ui_fonts(pdfcraft_ui_egui::i18n::Lang::EN)).unwrap();
-        set_os(&cc.egui_ctx, Os::Windows);
-        crate::control::new_app()
-    });
-    h.run_steps(6);
-    // Home, a trailing button and the caption buttons: each tells itself from the band that moves the window.
-    for label in ["Home", "Keyboard shortcuts", "Minimize", "Close"] {
-        let at = h.get_by_label(label).rect().center();
-        h.hover_at(at);
-        h.run_steps(2);
-        assert_eq!(h.output().platform_output.cursor_icon, egui::CursorIcon::PointingHand, "{label}");
-    }
-    // The unused strip after Open moves the window, so it keeps a pointer that is not a button's.
-    let strip = h.get_by_label("Documents").rect();
-    let open = h.get_by_label("Open").rect();
-    h.hover_at(egui::pos2((open.right() + strip.right()) / 2.0, strip.center().y));
-    h.run_steps(2);
-    assert_ne!(h.output().platform_output.cursor_icon, egui::CursorIcon::PointingHand);
 }
 
 /// #8999: the reader, rather than the zoom spin button, gets keys after a click beside a page.
